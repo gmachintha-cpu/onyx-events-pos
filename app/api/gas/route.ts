@@ -6,6 +6,8 @@ import { SEED_PRODUCTS } from "@/lib/seed";
 const ADMIN_ONLY_ACTIONS = new Set([
   "createEvent",
   "allocateStock",
+  "setEventStock",
+  "updateProducts",
   "setEventTiles",
   "setDiscount",
   "closeEvent",
@@ -51,6 +53,8 @@ function demoFallback(action: string, payload: any) {
       });
     case "createEvent":
     case "allocateStock":
+    case "setEventStock":
+    case "updateProducts":
     case "setEventTiles":
     case "setDiscount":
     case "closeEvent":
@@ -62,6 +66,10 @@ function demoFallback(action: string, payload: any) {
         note: "GAS_EVENTS_URL not configured - change not persisted to Google Sheets.",
         ...payload,
       });
+    case "getEventStock":
+      return NextResponse.json({ ok: true, demo: true, allocations: [] });
+    case "getReconciliation":
+      return NextResponse.json({ ok: true, demo: true, rows: [], totalRevenue: 0 });
     default:
       return NextResponse.json({ ok: true, demo: true });
   }

@@ -62,6 +62,8 @@ function route(action, payload) {
     case "getEventStock": return actionGetEventStock(payload.eventId);
     case "createEvent": return actionCreateEvent(payload.name, payload.date);
     case "allocateStock": return actionAllocateStock(payload.eventId, payload.productId, payload.delta);
+    case "setEventStock": return actionSetEventStock(payload.eventId, payload.allocations);
+    case "updateProducts": return actionUpdateProducts(payload.products);
     case "setEventTiles": return actionSetEventTiles(payload.eventId, payload.tileProductIds);
     case "setDiscount": return actionSetDiscount(payload.eventId, payload.discount);
     case "closeEvent": return actionSetStatus(payload.eventId, "closed");
@@ -259,17 +261,58 @@ function actionSetDiscount(eventId, discount) {
 }
 
 function actionAllocateStock(eventId, productId, delta) {
-  const sheet = getSheet("_Stock");
-  const values = sheet.getDataRange().getValues();
-  let rowIdx = -1;
-  for (let i = 1; i < values.length; i++) {
-    if (values[i][0] === eventId && values[i][1] === productId) { rowIdx = i + 1; break; }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheet = getSheet("_Stock");
+    const values = sheet.getDataRange().getValues();
+    let rowIdx = -1;
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] === eventId && values[i][1] === productId) { rowIdx = i + 1; break; }
+    }
+    if (rowIdx === -1) {
+      sheet.appendRow([eventId, productId, Math.max(0, delta)]);
+    } else {
+      const current = Number(sheet.getRange(rowIdx, 3).getValue()) || 0;
+      sheet.getRange(rowIdx, 3).setValue(Math.max(0, current + delta));
+    }
+  } finally {
+    lock.releaseLock();
   }
-  if (rowIdx === -1) {
-    sheet.appendRow([eventId, productId, Math.max(0, delta)]);
-  } else {
-    const current = Number(sheet.getRange(rowIdx, 3).getValue()) || 0;
-    sheet.getRange(rowIdx, 3).setValue(Math.max(0, current + delta));
+  return actionGetEventStock(eventId);
+}
+
+/**
+ * Sets absolute allocated quantities for a batch of products in one atomic
+ * write (used by the admin Stock tab's Save button). This replaced the old
+ * click-to-increment flow, which fired one request per click with no lock -
+ * rapid clicks could race and lose an update.
+ */
+function actionSetEventStock(eventId, allocations) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheet = getSheet("_Stock");
+    const values = sheet.getDataRange().getValues();
+    const rowByProduct = {};
+    for (let i = 1; i < values.length; i++) {
+      if (values[i][0] === eventId) rowByProduct[values[i][1]] = i + 1;
+    }
+    const newRows = [];
+    allocations.forEach(function (a) {
+      const qty = Math.max(0, Number(a.allocated) || 0);
+      const row = rowByProduct[a.productId];
+      if (row) {
+        sheet.getRange(row, 3).setValue(qty);
+      } else {
+        newRows.push([eventId, a.productId, qty]);
+      }
+    });
+    if (newRows.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 3).setValues(newRows);
+    }
+  } finally {
+    lock.releaseLock();
   }
   return actionGetEventStock(eventId);
 }
@@ -358,4 +401,32 @@ function actionGetReconciliation(eventId) {
   const totalRevenue = sales.reduce((sum, r) => sum + (Number(r["Total Sale"]) || 0), 0);
 
   return { rows: rows, totalRevenue: totalRevenue };
+}
+
+/**
+ * Batch-updates prices in the _Products catalog (used by the admin Catalog
+ * page's category bulk-price and per-product editing). Lock-protected for
+ * the same reason as actionSetEventStock - avoids racing writes if two
+ * admin sessions save around the same time.
+ */
+function actionUpdateProducts(products) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheet = getSheet("_Products");
+    const values = sheet.getDataRange().getValues();
+    const idColIdx = PRODUCTS_HEADERS.indexOf("Product ID");
+    const priceCol = PRODUCTS_HEADERS.indexOf("Price") + 1;
+    const rowById = {};
+    for (let i = 1; i < values.length; i++) {
+      rowById[values[i][idColIdx]] = i + 1;
+    }
+    products.forEach(function (p) {
+      const row = rowById[p.id];
+      if (row) sheet.getRange(row, priceCol).setValue(Number(p.price) || 0);
+    });
+  } finally {
+    lock.releaseLock();
+  }
+  return actionBootstrap();
 }

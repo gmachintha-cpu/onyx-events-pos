@@ -41,16 +41,6 @@ export default function AdminEventDetail() {
     return m;
   }, [allocations]);
 
-  async function adjustStock(productId: string, delta: number) {
-    setBusy(true);
-    try {
-      await callApi("allocateStock", { eventId: id, productId, delta });
-      await load();
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function setStatus(status: EventRecord["status"]) {
     setBusy(true);
     try {
@@ -121,7 +111,7 @@ export default function AdminEventDetail() {
       </div>
 
       {tab === "stock" && (
-        <StockTab products={products} allocMap={allocMap} onAdjust={adjustStock} busy={busy} />
+        <StockTab eventId={id} products={products} allocMap={allocMap} onSaved={load} />
       )}
       {tab === "tiles" && (
         <TilesTab
@@ -147,64 +137,89 @@ export default function AdminEventDetail() {
 }
 
 function StockTab({
+  eventId,
   products,
   allocMap,
-  onAdjust,
-  busy,
+  onSaved,
 }: {
+  eventId: string;
   products: Product[];
   allocMap: Map<string, StockAllocation>;
-  onAdjust: (productId: string, delta: number) => void;
-  busy: boolean;
+  onSaved: () => void;
 }) {
-  const [bulkAmount, setBulkAmount] = useState<Record<string, string>>({});
+  // Local pending quantities, seeded from the last-saved values. Nothing
+  // hits the server until "Save stock allocation" is pressed - one batch
+  // write, so rapid edits can't race each other like the old +/- buttons did.
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    products.forEach((p) => {
+      init[p.id] = String(allocMap.get(p.id)?.allocated ?? 0);
+    });
+    return init;
+  });
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+
+  function bump(id: string, delta: number) {
+    setValues((v) => {
+      const current = parseInt(v[id] || "0", 10) || 0;
+      return { ...v, [id]: String(Math.max(0, current + delta)) };
+    });
+  }
+
+  const dirty = products.some(
+    (p) => (parseInt(values[p.id] || "0", 10) || 0) !== (allocMap.get(p.id)?.allocated ?? 0)
+  );
+
+  async function save() {
+    setSaving(true);
+    try {
+      const allocations = products.map((p) => ({
+        productId: p.id,
+        allocated: parseInt(values[p.id] || "0", 10) || 0,
+      }));
+      await callApi("setEventStock", { eventId, allocations });
+      onSaved();
+      setJustSaved(true);
+      setTimeout(() => setJustSaved(false), 2500);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 pb-20">
       <p className="text-xs text-onyx-mute mb-1">
-        Allocate units per product for this event. You can add or remove stock at any time, even mid-event.
+        Type how many units of each product you&apos;re bringing to this event, then save. You can
+        come back and change these at any time, even mid-event.
       </p>
       {products.map((p) => {
         const a = allocMap.get(p.id);
-        const allocated = a?.allocated ?? 0;
         const sold = a?.sold ?? 0;
         return (
-          <div key={p.id} className="bg-onyx-surface border border-onyx-border rounded-xl p-3 flex items-center justify-between">
+          <div
+            key={p.id}
+            className="bg-onyx-surface border border-onyx-border rounded-xl p-3 flex items-center justify-between"
+          >
             <div className="min-w-0 pr-2">
               <p className="font-medium truncate">{p.name}</p>
-              <p className="text-xs text-onyx-mute">
-                {allocated} allocated{sold > 0 ? ` · ${sold} sold` : ""}
-              </p>
+              {sold > 0 && <p className="text-xs text-onyx-mute">{sold} already sold</p>}
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <button
-                disabled={busy || allocated <= 0}
-                onClick={() => onAdjust(p.id, -1)}
-                className="w-8 h-8 rounded-full bg-onyx-surface2 disabled:opacity-30"
+                onClick={() => bump(p.id, -1)}
+                className="w-8 h-8 rounded-full bg-onyx-surface2"
               >
                 &minus;
               </button>
               <input
-                value={bulkAmount[p.id] ?? ""}
-                onChange={(e) => setBulkAmount((s) => ({ ...s, [p.id]: e.target.value }))}
-                placeholder="0"
+                value={values[p.id] ?? "0"}
+                onChange={(e) => setValues((v) => ({ ...v, [p.id]: e.target.value.replace(/\D/g, "") }))}
                 inputMode="numeric"
-                className="w-12 text-center bg-onyx-surface2 border border-onyx-border rounded-lg py-1.5 text-sm outline-none"
+                className="w-16 text-center bg-onyx-surface2 border border-onyx-border rounded-lg py-1.5 text-sm outline-none focus:border-onyx-red"
               />
               <button
-                disabled={busy || !bulkAmount[p.id]}
-                onClick={() => {
-                  const n = parseInt(bulkAmount[p.id] || "0", 10);
-                  if (n > 0) onAdjust(p.id, n);
-                  setBulkAmount((s) => ({ ...s, [p.id]: "" }));
-                }}
-                className="text-xs bg-onyx-surface2 rounded-lg px-2 py-1.5 disabled:opacity-30"
-              >
-                Add
-              </button>
-              <button
-                disabled={busy}
-                onClick={() => onAdjust(p.id, 1)}
+                onClick={() => bump(p.id, 1)}
                 className="w-8 h-8 rounded-full bg-onyx-surface2"
               >
                 +
@@ -213,6 +228,16 @@ function StockTab({
           </div>
         );
       })}
+
+      <div className="fixed bottom-0 left-0 right-0 px-4 py-4 bg-onyx-black border-t border-onyx-border safe-bottom">
+        <button
+          onClick={save}
+          disabled={saving || !dirty}
+          className="w-full bg-onyx-red text-white font-semibold rounded-xl py-3.5 disabled:opacity-40"
+        >
+          {saving ? "Saving…" : justSaved ? "Saved ✓" : dirty ? "Save stock allocation" : "No changes to save"}
+        </button>
+      </div>
     </div>
   );
 }
