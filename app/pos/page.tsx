@@ -9,6 +9,8 @@ import {
   getCachedEvents,
   getCachedAllocations,
   cacheAllocations,
+  cacheEvents,
+  cacheProducts,
   queueSale,
   applyLocalSaleToAllocations,
 } from "@/lib/db";
@@ -49,22 +51,47 @@ export default function POSPage() {
     }
     setStaffName(localStorage.getItem("onyx_staff_name") || "Admin");
     load(id);
+    // Periodic quiet refresh - picks up admin changes (stock, tiles,
+    // discounts) made mid-event without staff needing to leave the screen.
+    const interval = setInterval(() => load(id, true), 45000);
+    return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function load(id: string) {
-    setLoading(true);
+  async function load(id: string, silent = false) {
+    if (!silent) setLoading(true);
     const [prods, events, allocs] = await Promise.all([
       getCachedProducts(),
       getCachedEvents(),
       getCachedAllocations(id),
     ]);
-    setProducts(prods);
-    setEvent(events.find((e) => e.id === id) || null);
-    setAllocations(allocs);
-    setLoading(false);
+    if (!silent) {
+      setProducts(prods);
+      setEvent(events.find((e) => e.id === id) || null);
+      setAllocations(allocs);
+      setLoading(false);
+    }
 
-    // Try a background refresh if online, then re-render with fresh data
+    // Background refresh if online - the event record (tiles, discount)
+    // and product catalog only ever came from a one-time cache before,
+    // so admin changes (tiles, discounts, prices) never showed up here
+    // until the cache happened to be repopulated some other way. Now this
+    // always tries a live refresh, same as stock already did.
+    try {
+      const data = await callApi("bootstrap");
+      if (data.events) {
+        await cacheEvents(data.events);
+        const fresh = data.events.find((e: EventRecord) => e.id === id);
+        if (fresh) setEvent(fresh);
+      }
+      if (data.products) {
+        await cacheProducts(data.products);
+        setProducts(data.products);
+      }
+    } catch {
+      /* stay on cached data */
+    }
+
     try {
       const data = await callApi("getEventStock", { eventId: id });
       if (data.allocations) {
