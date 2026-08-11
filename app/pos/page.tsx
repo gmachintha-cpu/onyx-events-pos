@@ -17,6 +17,7 @@ import {
 import { callApi } from "@/lib/api";
 import { flushQueue } from "@/lib/sync";
 import { effectivePrice, computeCartTotals } from "@/lib/pricing";
+import { PRODUCT_IMAGES } from "@/lib/productImages";
 import { formatLKR, getDeviceId, makeSaleRef } from "@/lib/format";
 import { buildInvoicePDF, invoiceFileName } from "@/lib/invoice";
 import type {
@@ -292,6 +293,7 @@ export default function POSPage() {
                 originalPrice={p.price}
                 remaining={remainingByProduct.get(p.id) ?? 0}
                 qtyInCart={cartQtyOf(p.id)}
+                image={PRODUCT_IMAGES[p.id]}
                 onAdd={() => addToCart(p)}
               />
             ))}
