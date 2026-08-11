@@ -17,7 +17,7 @@ function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const needAdmin = params.get("need") === "admin";
-  const next = params.get("next") || (needAdmin ? "/admin" : "/events");
+  const explicitNext = params.get("next");
 
   const [role, setRole] = useState<"staff" | "admin">(needAdmin ? "admin" : "staff");
   const [staffName, setStaffName] = useState("");
@@ -42,7 +42,12 @@ function LoginForm() {
         return;
       }
       if (role === "staff") localStorage.setItem("onyx_staff_name", staffName.trim());
-      router.push(data.role === "admin" && role === "staff" ? "/events" : next);
+      // A specific "next" (set by middleware when redirecting from a
+      // protected page) always wins. Otherwise, route by the role that
+      // was actually granted - not just whichever tab was selected -
+      // since typing the admin password on the Staff tab upgrades you.
+      const dest = explicitNext || (data.role === "admin" ? "/admin" : "/events");
+      router.push(dest);
       router.refresh();
     } catch {
       setError("Network error - try again");
