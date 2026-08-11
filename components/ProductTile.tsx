@@ -49,7 +49,7 @@ export default function ProductTile({
       )}
 
       <div
-        className="w-full aspect-square flex items-center justify-center"
+        className="w-full aspect-square max-h-40 flex items-center justify-center"
         style={!showImage ? { backgroundColor: fallbackColor(name) } : undefined}
       >
         {showImage ? (

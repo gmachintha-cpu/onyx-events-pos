@@ -284,7 +284,7 @@ export default function POSPage() {
             categoryFiltered={category !== "All"}
           />
         ) : (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 max-w-6xl mx-auto">
             {visibleProducts.map((p) => (
               <ProductTile
                 key={p.id}
