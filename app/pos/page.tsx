@@ -276,9 +276,12 @@ export default function POSPage() {
       {/* Tiles */}
       <main className="flex-1 overflow-y-auto px-4 pb-32">
         {visibleProducts.length === 0 ? (
-          <p className="text-center text-onyx-mute mt-16">
-            No products available in this category.
-          </p>
+          <EmptyTilesMessage
+            eventName={event.name}
+            tileCount={event.tileProductIds.length}
+            allocatedWithStockCount={tileProducts.length}
+            categoryFiltered={category !== "All"}
+          />
         ) : (
           <div className="grid grid-cols-2 gap-3">
             {visibleProducts.map((p) => (
@@ -551,6 +554,47 @@ function SuccessScreen({
       </button>
     </div>
   );
+}
+
+function EmptyTilesMessage({
+  eventName,
+  tileCount,
+  allocatedWithStockCount,
+  categoryFiltered,
+}: {
+  eventName: string;
+  tileCount: number;
+  allocatedWithStockCount: number;
+  categoryFiltered: boolean;
+}) {
+  if (tileCount === 0) {
+    return (
+      <div className="text-center text-onyx-mute mt-16 px-6">
+        <p className="mb-1">No tiles have been chosen for this event yet.</p>
+        <p className="text-sm">
+          In Admin &rarr; Events &rarr; {eventName} &rarr; <b>Tiles</b>, pick products and tap
+          Save tiles.
+        </p>
+      </div>
+    );
+  }
+  if (allocatedWithStockCount === 0) {
+    return (
+      <div className="text-center text-onyx-mute mt-16 px-6">
+        <p className="mb-1">Tiles are chosen, but none have stock allocated yet.</p>
+        <p className="text-sm">
+          In Admin &rarr; Events &rarr; {eventName} &rarr; <b>Stock</b>, enter quantities and tap
+          Save stock allocation.
+        </p>
+      </div>
+    );
+  }
+  if (categoryFiltered) {
+    return (
+      <p className="text-center text-onyx-mute mt-16">No products in this category. Try &ldquo;All&rdquo;.</p>
+    );
+  }
+  return <p className="text-center text-onyx-mute mt-16">No products available.</p>;
 }
 
 function Row({ label, value, bold, accent }: { label: string; value: string; bold?: boolean; accent?: boolean }) {
