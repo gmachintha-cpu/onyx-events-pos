@@ -18,7 +18,7 @@ import { callApi } from "@/lib/api";
 import { flushQueue } from "@/lib/sync";
 import { effectivePrice, computeCartTotals } from "@/lib/pricing";
 import { PRODUCT_IMAGES } from "@/lib/productImages";
-import { formatLKR, getDeviceId, makeSaleRef } from "@/lib/format";
+import { formatLKR, getDeviceId, makeSaleRef, toWhatsAppNumber } from "@/lib/format";
 import { buildInvoicePDF, invoiceFileName } from "@/lib/invoice";
 import type {
   Product,
@@ -199,42 +199,35 @@ export default function POSPage() {
   }
 
   async function deliverInvoice(sale: SaleRecord, delivery: InvoiceDelivery) {
-    const doc = buildInvoicePDF(sale);
-
     if (delivery === "PDF") {
-      doc.save(invoiceFileName(sale));
+      buildInvoicePDF(sale).save(invoiceFileName(sale));
       return;
     }
 
     if (delivery === "WhatsApp") {
-      if (!sale.phone) {
-        doc.save(invoiceFileName(sale));
-        return;
-      }
-      try {
-        const base64 = doc.output("datauristring").split(",")[1];
-        const data = await callApi("uploadInvoicePDF", { refNo: sale.refNo, pdfBase64: base64 });
-        const link = data.url;
-        const msg = link
-          ? `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}: ${link}`
-          : `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}. (PDF downloading now - please attach it here.)`;
-        if (!link) doc.save(invoiceFileName(sale));
-        window.open(`https://wa.me/${sale.phone.replace(/\D/g, "")}?text=${encodeURIComponent(msg)}`, "_blank");
-      } catch {
-        // Drive upload failed (e.g. GAS not configured) - fall back to a
-        // plain download + prefilled chat with no link.
-        doc.save(invoiceFileName(sale));
-        const msg = `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}. (Please attach the PDF just downloaded.)`;
-        window.open(`https://wa.me/${sale.phone.replace(/\D/g, "")}?text=${encodeURIComponent(msg)}`, "_blank");
-      }
+      if (!sale.phone) return;
+      const number = toWhatsAppNumber(sale.phone);
+      const itemLines = sale.lines
+        .map((l) => `• ${l.name} x${l.qty} - ${formatLKR(l.unitPrice * l.qty)}`)
+        .join("\n");
+      const discountLine =
+        sale.discountAmount > 0 ? `Discount: -${formatLKR(sale.discountAmount)}\n` : "";
+      const msg =
+        `*Onyx Nutrition* - ${sale.eventName}\n` +
+        `Ref: ${sale.refNo}\n\n` +
+        `${itemLines}\n\n` +
+        `Subtotal: ${formatLKR(sale.subtotal)}\n` +
+        discountLine +
+        `*Total: ${formatLKR(sale.total)}*\n` +
+        `Payment: ${sale.paymentMethod}\n\n` +
+        `Thank you for your purchase!`;
+      window.open(`https://wa.me/${number}?text=${encodeURIComponent(msg)}`, "_blank");
       return;
     }
 
     if (delivery === "Email") {
-      if (!sale.email) {
-        doc.save(invoiceFileName(sale));
-        return;
-      }
+      if (!sale.email) return;
+      const doc = buildInvoicePDF(sale);
       try {
         const base64 = doc.output("datauristring").split(",")[1];
         const res = await fetch("/api/invoice/email", {
@@ -526,13 +519,18 @@ function CheckoutSheet({
               className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
             />
             {delivery === "WhatsApp" && (
-              <input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Phone (e.g. 9477xxxxxxx)"
-                inputMode="tel"
-                className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
-              />
+              <div>
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="07XXXXXXXX"
+                  inputMode="tel"
+                  className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
+                />
+                <p className="text-xs text-onyx-mute mt-1.5 px-1">
+                  Just the local number - 07XXXXXXXX or 7XXXXXXXX both work, no need to add +94
+                </p>
+              </div>
             )}
             {delivery === "Email" && (
               <input
@@ -553,7 +551,11 @@ function CheckoutSheet({
             setSubmitting(true);
             await onComplete(payment, delivery, customerName, phone, email);
           }}
-          disabled={submitting}
+          disabled={
+            submitting ||
+            (delivery === "WhatsApp" && !phone.trim()) ||
+            (delivery === "Email" && !email.trim())
+          }
           className="w-full bg-onyx-red text-white font-semibold rounded-xl py-3.5 disabled:opacity-40"
         >
           {submitting ? "Completing…" : `Complete Sale · ${formatLKR(totals.total)}`}

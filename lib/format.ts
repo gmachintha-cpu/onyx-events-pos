@@ -45,3 +45,15 @@ export function formatDateTime(iso: string): string {
     minute: "2-digit",
   });
 }
+
+/** Accepts common Sri Lankan phone entry formats (07XXXXXXXX, 7XXXXXXXX,
+ * 947XXXXXXXX, +947XXXXXXXX, with spaces/dashes) and normalizes to the
+ * bare international digits wa.me expects (94XXXXXXXXX), so staff never
+ * have to type the +94 prefix themselves. */
+export function toWhatsAppNumber(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("94") && digits.length === 11) return digits;
+  if (digits.startsWith("0") && digits.length === 10) return "94" + digits.slice(1);
+  if (digits.length === 9) return "94" + digits;
+  return digits; // best effort - let WhatsApp itself reject if still malformed
+}

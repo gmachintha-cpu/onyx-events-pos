@@ -39,6 +39,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         {[
           { href: "/admin", label: "Events" },
           { href: "/admin/catalog", label: "Catalog" },
+          { href: "/admin/settings", label: "Settings" },
         ].map((item) => (
           <Link
             key={item.href}
