@@ -59,17 +59,20 @@ function demoFallback(action: string, payload: any) {
     case "setDiscount":
     case "closeEvent":
     case "reopenEvent":
+      return NextResponse.json({ ok: true, demo: true });
     case "recordSales":
       return NextResponse.json({
         ok: true,
         demo: true,
-        note: "GAS_EVENTS_URL not configured - change not persisted to Google Sheets.",
-        ...payload,
+        syncedRefs: (payload.sales || []).map((s: any) => s.refNo),
+        note: "GAS_EVENTS_URL not configured - not persisted to Google Sheets.",
       });
     case "getEventStock":
       return NextResponse.json({ ok: true, demo: true, allocations: [] });
     case "getReconciliation":
       return NextResponse.json({ ok: true, demo: true, rows: [], totalRevenue: 0 });
+    case "uploadInvoicePDF":
+      return NextResponse.json({ ok: true, demo: true, url: null });
     default:
       return NextResponse.json({ ok: true, demo: true });
   }

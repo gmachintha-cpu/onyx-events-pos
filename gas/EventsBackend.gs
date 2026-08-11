@@ -21,7 +21,7 @@ const SHARED_SECRET = "CHANGE_ME_TO_A_LONG_RANDOM_STRING";
 
 const SALES_HEADERS = [
   "Reference No", "Event ID", "Event Name", "Date", "Time", "Staff Name",
-  "Customer Name", "Phone",
+  "Customer Name", "Phone", "Email",
   "Product 1", "Qty 1", "Product 2", "Qty 2", "Product 3", "Qty 3",
   "Product 4", "Qty 4", "Product 5", "Qty 5", "Product 6", "Qty 6",
   "Subtotal", "Discount Type", "Discount Amount", "Total Sale",
@@ -70,6 +70,7 @@ function route(action, payload) {
     case "reopenEvent": return actionSetStatus(payload.eventId, "active");
     case "recordSales": return actionRecordSales(payload.sales);
     case "getReconciliation": return actionGetReconciliation(payload.eventId);
+    case "uploadInvoicePDF": return actionUploadInvoicePDF(payload.refNo, payload.pdfBase64);
     default: throw new Error("Unknown action: " + action);
   }
 }
@@ -343,44 +344,54 @@ function getSoldMapForEvent(eventId) {
 }
 
 function actionRecordSales(sales) {
-  const sheet = getSheet("Sales");
-  const existingRefs = new Set(
-    sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 0), 1).getValues().flat()
-  );
-  const rows = [];
-  const syncedRefs = [];
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const sheet = getSheet("Sales");
+    const lastRow = sheet.getLastRow();
+    // Bug fix: when the sheet has only the header row (lastRow === 1), asking
+    // for a range with 0 rows throws in Apps Script - which was silently
+    // failing every sync attempt on a fresh sheet. Guard against that.
+    const existingRefs = new Set(
+      lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 1).getValues().flat() : []
+    );
+    const rows = [];
+    const syncedRefs = [];
 
-  sales.forEach((sale) => {
-    if (existingRefs.has(sale.refNo)) {
-      syncedRefs.push(sale.refNo); // already recorded, treat as synced (idempotent)
-      return;
+    sales.forEach((sale) => {
+      if (existingRefs.has(sale.refNo)) {
+        syncedRefs.push(sale.refNo); // already recorded, treat as synced (idempotent)
+        return;
+      }
+      const lines = sale.lines || [];
+      const slots = [];
+      for (let i = 0; i < 6; i++) {
+        if (lines[i]) { slots.push(lines[i].productId, lines[i].qty); }
+        else { slots.push("", ""); }
+      }
+      const overflow = lines.slice(6).map((l) => `${l.productId} x${l.qty}`).join(", ");
+      const created = new Date(sale.createdAt);
+
+      rows.push([
+        sale.refNo, sale.eventId, sale.eventName,
+        Utilities.formatDate(created, Session.getScriptTimeZone(), "yyyy-MM-dd"),
+        Utilities.formatDate(created, Session.getScriptTimeZone(), "HH:mm"),
+        sale.staffName, sale.customerName || "", sale.phone || "", sale.email || "",
+        ...slots,
+        sale.subtotal, sale.discountType, sale.discountAmount, sale.total,
+        sale.paymentMethod, sale.invoiceDelivery, sale.deviceId,
+        new Date().toISOString(), overflow,
+      ]);
+      syncedRefs.push(sale.refNo);
+    });
+
+    if (rows.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
     }
-    const lines = sale.lines || [];
-    const slots = [];
-    for (let i = 0; i < 6; i++) {
-      if (lines[i]) { slots.push(lines[i].productId, lines[i].qty); }
-      else { slots.push("", ""); }
-    }
-    const overflow = lines.slice(6).map((l) => `${l.productId} x${l.qty}`).join(", ");
-    const created = new Date(sale.createdAt);
-
-    rows.push([
-      sale.refNo, sale.eventId, sale.eventName,
-      Utilities.formatDate(created, Session.getScriptTimeZone(), "yyyy-MM-dd"),
-      Utilities.formatDate(created, Session.getScriptTimeZone(), "HH:mm"),
-      sale.staffName, sale.customerName || "", sale.phone || "",
-      ...slots,
-      sale.subtotal, sale.discountType, sale.discountAmount, sale.total,
-      sale.paymentMethod, sale.invoiceDelivery, sale.deviceId,
-      new Date().toISOString(), overflow,
-    ]);
-    syncedRefs.push(sale.refNo);
-  });
-
-  if (rows.length > 0) {
-    sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    return { syncedRefs: syncedRefs };
+  } finally {
+    lock.releaseLock();
   }
-  return { syncedRefs: syncedRefs };
 }
 
 function actionGetReconciliation(eventId) {
@@ -429,4 +440,24 @@ function actionUpdateProducts(products) {
     lock.releaseLock();
   }
   return actionBootstrap();
+}
+
+/**
+ * Uploads an invoice PDF to a Drive folder and returns a shareable link.
+ * Used so a WhatsApp message can include a tap-to-view invoice link instead
+ * of requiring the invoice to be manually downloaded and re-attached.
+ */
+function actionUploadInvoicePDF(refNo, pdfBase64) {
+  const folder = getOrCreateFolder("Onyx Event Invoices");
+  const bytes = Utilities.base64Decode(pdfBase64);
+  const blob = Utilities.newBlob(bytes, "application/pdf", "Onyx-Invoice-" + refNo + ".pdf");
+  const file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return { url: file.getUrl() };
+}
+
+function getOrCreateFolder(name) {
+  const existing = DriveApp.getFoldersByName(name);
+  if (existing.hasNext()) return existing.next();
+  return DriveApp.createFolder(name);
 }

@@ -44,6 +44,13 @@ All Rights Reserved — Built By Achintha Jayasekara
    creating a brand-new one — otherwise the URL changes and you'd need to
    update Vercel too (same gotcha as your other Apps Script projects).
 
+**If you already ran `setupSheet()` once before this update:** the script
+only creates headers on a completely empty tab, so it won't retroactively
+add the new **Email** column to your existing `Sales` tab. Insert it
+manually — right-click the "Product 1" column header → Insert column left,
+then type `Email` in that new header cell (it should sit between "Phone"
+and "Product 1", matching the header list in `EventsBackend.gs`).
+
 ---
 
 ## 2. Configure environment variables
@@ -127,16 +134,52 @@ report** for allocated vs sold vs remaining per product, plus total revenue.
 
 ## Notes & known limitations (phase 1)
 
-- **No receipt printer support yet** — invoices are PDF (download or share
-  via WhatsApp/Email through the phone's native share sheet). Printer
+- **No receipt printer support yet** — invoices are PDF (download), a
+  WhatsApp message with a tap-to-view link, or a direct email. Printer
   support is a planned phase-2 add-on, same as camera barcode scanning.
 - Multiple phones can sell offline under the same event simultaneously —
   each device gets a short ID baked into its sale reference numbers so they
   never collide when syncing back.
 - The product catalog itself is edited in the `_Products` tab of the Google
-  Sheet, not in the app — this keeps one source of truth, same pattern as
-  your other sheets.
-- WhatsApp/Email invoice delivery uses the phone's native share sheet
-  (Web Share API) when available, so the customer's app of choice opens
-  with the PDF ready to send. Older browsers fall back to downloading the
-  PDF and opening WhatsApp/Email separately for you to attach it manually.
+  Sheet, or from **Admin → Catalog** in the app (both write to the same
+  sheet, so either works).
+- **Long-press a tile** on the POS screen to remove one unit from the cart
+  without opening the cart drawer. A short tap still adds one.
+
+### Sending invoices by WhatsApp
+
+Tapping WhatsApp at checkout uploads the invoice PDF to a Drive folder
+("Onyx Event Invoices" — created automatically the first time) and opens a
+pre-filled WhatsApp chat to the customer's number with a tap-to-view link,
+instead of requiring the PDF to be manually re-attached. This works for any
+number without saving it as a contact first, and doesn't need any separate
+login — it opens whichever WhatsApp is already on the staff member's phone.
+
+**A fully automated send** (from a dedicated business number, with no app
+switch at all) is possible but is a bigger, separate project: it needs a
+Meta WhatsApp Business Platform account, a verified business phone number,
+and Meta's approval of a message template (their policy requires an
+approved template for messaging someone who hasn't messaged you first —
+which is the case for every new customer at an event). That approval
+process is typically 1–3 days and happens on Meta's side, not something I
+can set up on your behalf. If you want to pursue it: create a Meta Business
+account at business.facebook.com, add WhatsApp as a product, verify a phone
+number, and get a permanent access token — send me those credentials once
+you have them and I'll build the direct-send integration.
+
+### Sending invoices by email
+
+This needs a one-time setup:
+
+1. Sign up at [resend.com](https://resend.com) (free tier: 3,000 emails/month)
+2. Verify your sending domain (e.g. `onyxnutri.com`) by adding the DNS
+   records Resend gives you — or start immediately using their shared
+   `onboarding@resend.dev` sender while DNS verification is pending
+3. Copy your API key into `RESEND_API_KEY`, and set `INVOICE_FROM_EMAIL` to
+   something like `invoices@onyxnutri.com` (once verified) or
+   `onboarding@resend.dev` (for testing)
+
+Until these are set, tapping Email at checkout downloads the PDF and opens
+a draft email instead — nothing breaks, it just needs a person to attach
+and send manually until the above is configured.
+

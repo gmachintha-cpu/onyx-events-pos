@@ -59,6 +59,7 @@ export interface SaleRecord {
   staffName: string;
   customerName?: string;
   phone?: string;
+  email?: string;
   lines: CartLine[];
   subtotal: number;
   discountType: DiscountType;

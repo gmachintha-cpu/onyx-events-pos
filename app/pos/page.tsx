@@ -154,7 +154,13 @@ export default function POSPage() {
   const totals = computeCartTotals(cart);
   const cartCount = cart.reduce((s, l) => s + l.qty, 0);
 
-  async function completeSale(payment: PaymentMethod, delivery: InvoiceDelivery, customerName: string, phone: string) {
+  async function completeSale(
+    payment: PaymentMethod,
+    delivery: InvoiceDelivery,
+    customerName: string,
+    phone: string,
+    email: string
+  ) {
     if (!event) return;
     const deviceId = getDeviceId();
     const sale: SaleRecord = {
@@ -164,6 +170,7 @@ export default function POSPage() {
       staffName,
       customerName: customerName || undefined,
       phone: phone || undefined,
+      email: email || undefined,
       lines: cart,
       subtotal: totals.subtotal,
       discountType: event.discount?.type || "none",
@@ -193,41 +200,69 @@ export default function POSPage() {
 
   async function deliverInvoice(sale: SaleRecord, delivery: InvoiceDelivery) {
     const doc = buildInvoicePDF(sale);
-    const blob = doc.output("blob");
-    const file = new File([blob], invoiceFileName(sale), { type: "application/pdf" });
 
-    const canShareFile =
-      typeof navigator !== "undefined" &&
-      "canShare" in navigator &&
-      (navigator as any).canShare?.({ files: [file] });
-
-    if (canShareFile && (delivery === "WhatsApp" || delivery === "Email")) {
-      try {
-        await (navigator as any).share({
-          files: [file],
-          title: `Onyx Invoice ${sale.refNo}`,
-          text: `Onyx Nutrition invoice ${sale.refNo} - ${formatLKR(sale.total)}`,
-        });
-        return;
-      } catch {
-        // user cancelled or share failed - fall through to download
-      }
+    if (delivery === "PDF") {
+      doc.save(invoiceFileName(sale));
+      return;
     }
 
-    // Fallback: download the PDF, then open WhatsApp/Email so staff can attach manually
-    doc.save(invoiceFileName(sale));
-    if (delivery === "WhatsApp" && sale.phone) {
-      const msg = encodeURIComponent(
-        `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}. (Please attach the PDF just downloaded.)`
-      );
-      window.open(`https://wa.me/${sale.phone.replace(/\D/g, "")}?text=${msg}`, "_blank");
-    } else if (delivery === "Email") {
-      window.open(
-        `mailto:?subject=${encodeURIComponent("Onyx Nutrition Invoice " + sale.refNo)}&body=${encodeURIComponent(
-          "Please find your invoice attached (just downloaded)."
-        )}`,
-        "_blank"
-      );
+    if (delivery === "WhatsApp") {
+      if (!sale.phone) {
+        doc.save(invoiceFileName(sale));
+        return;
+      }
+      try {
+        const base64 = doc.output("datauristring").split(",")[1];
+        const data = await callApi("uploadInvoicePDF", { refNo: sale.refNo, pdfBase64: base64 });
+        const link = data.url;
+        const msg = link
+          ? `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}: ${link}`
+          : `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}. (PDF downloading now - please attach it here.)`;
+        if (!link) doc.save(invoiceFileName(sale));
+        window.open(`https://wa.me/${sale.phone.replace(/\D/g, "")}?text=${encodeURIComponent(msg)}`, "_blank");
+      } catch {
+        // Drive upload failed (e.g. GAS not configured) - fall back to a
+        // plain download + prefilled chat with no link.
+        doc.save(invoiceFileName(sale));
+        const msg = `Hi! Here's your Onyx Nutrition invoice ${sale.refNo} for ${formatLKR(sale.total)}. (Please attach the PDF just downloaded.)`;
+        window.open(`https://wa.me/${sale.phone.replace(/\D/g, "")}?text=${encodeURIComponent(msg)}`, "_blank");
+      }
+      return;
+    }
+
+    if (delivery === "Email") {
+      if (!sale.email) {
+        doc.save(invoiceFileName(sale));
+        return;
+      }
+      try {
+        const base64 = doc.output("datauristring").split(",")[1];
+        const res = await fetch("/api/invoice/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            to: sale.email,
+            subject: `Your Onyx Nutrition Invoice - ${sale.refNo}`,
+            text: `Hi! Please find your invoice attached. Total: ${formatLKR(sale.total)}. Thank you for your purchase!`,
+            pdfBase64: base64,
+            filename: invoiceFileName(sale),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Email send failed");
+        }
+      } catch {
+        // Email sending not configured yet, or failed - fall back to download
+        // + a mailto draft so staff can still get it to the customer.
+        doc.save(invoiceFileName(sale));
+        window.open(
+          `mailto:${encodeURIComponent(sale.email)}?subject=${encodeURIComponent(
+            "Onyx Nutrition Invoice " + sale.refNo
+          )}&body=${encodeURIComponent("Please find your invoice attached (just downloaded).")}`,
+          "_blank"
+        );
+      }
     }
   }
 
@@ -258,7 +293,7 @@ export default function POSPage() {
       </header>
 
       {/* Category chips */}
-      <div className="flex gap-2 overflow-x-auto px-4 py-3 no-scrollbar">
+      <div className="flex gap-2 overflow-x-auto px-4 pt-3 pb-1.5 no-scrollbar">
         {categories.map((c) => (
           <button
             key={c}
@@ -273,6 +308,9 @@ export default function POSPage() {
           </button>
         ))}
       </div>
+      <p className="px-4 pb-2 text-[11px] text-onyx-mute">
+        Tap to add &middot; hold a tile to remove one
+      </p>
 
       {/* Tiles */}
       <main className="flex-1 overflow-y-auto px-4 pb-32">
@@ -284,7 +322,7 @@ export default function POSPage() {
             categoryFiltered={category !== "All"}
           />
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 max-w-6xl mx-auto">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 max-w-6xl mx-auto">
             {visibleProducts.map((p) => (
               <ProductTile
                 key={p.id}
@@ -295,6 +333,7 @@ export default function POSPage() {
                 qtyInCart={cartQtyOf(p.id)}
                 image={PRODUCT_IMAGES[p.id]}
                 onAdd={() => addToCart(p)}
+                onRemove={() => changeQty(p.id, -1)}
               />
             ))}
           </div>
@@ -305,10 +344,10 @@ export default function POSPage() {
       {cartCount > 0 && view === "shop" && (
         <button
           onClick={() => setView("cart")}
-          className="fixed bottom-0 left-0 right-0 bg-onyx-red text-white px-5 py-4 flex items-center justify-between safe-bottom"
+          className="fixed bottom-0 left-0 right-0 bg-onyx-red text-white px-5 py-5 min-h-[64px] flex items-center justify-between safe-bottom active:bg-onyx-reddim transition"
         >
-          <span className="font-semibold">{cartCount} item{cartCount > 1 ? "s" : ""} in cart</span>
-          <span className="font-display text-lg">{formatLKR(totals.total)} &rarr;</span>
+          <span className="font-semibold text-base">{cartCount} item{cartCount > 1 ? "s" : ""} in cart</span>
+          <span className="font-display text-xl">{formatLKR(totals.total)} &rarr;</span>
         </button>
       )}
 
@@ -364,22 +403,22 @@ function CartSheet({
       </header>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {cart.map((l) => (
-          <div key={l.productId} className="flex items-center justify-between bg-onyx-surface rounded-xl p-3">
+          <div key={l.productId} className="flex items-center justify-between bg-onyx-surface rounded-xl p-4 min-h-[76px]">
             <div className="min-w-0 pr-2">
               <p className="font-medium truncate">{l.name}</p>
               <p className="text-sm text-onyx-mute">{formatLKR(l.unitPrice)} each</p>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-4 shrink-0">
               <button
                 onClick={() => onChangeQty(l.productId, -1)}
-                className="w-8 h-8 rounded-full bg-onyx-surface2 text-lg"
+                className="w-10 h-10 rounded-full bg-onyx-surface2 text-xl"
               >
                 &minus;
               </button>
-              <span className="w-5 text-center">{l.qty}</span>
+              <span className="w-5 text-center text-lg">{l.qty}</span>
               <button
                 onClick={() => onChangeQty(l.productId, 1)}
-                className="w-8 h-8 rounded-full bg-onyx-surface2 text-lg"
+                className="w-10 h-10 rounded-full bg-onyx-surface2 text-xl"
               >
                 +
               </button>
@@ -416,13 +455,15 @@ function CheckoutSheet({
     payment: PaymentMethod,
     delivery: InvoiceDelivery,
     customerName: string,
-    phone: string
+    phone: string,
+    email: string
   ) => void;
 }) {
   const [payment, setPayment] = useState<PaymentMethod>("Cash");
   const [delivery, setDelivery] = useState<InvoiceDelivery>("Skip");
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const payments: PaymentMethod[] = ["Cash", "Card", "Bank Transfer", "QR"];
@@ -484,12 +525,25 @@ function CheckoutSheet({
               placeholder="Customer name (optional)"
               className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
             />
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder={delivery === "WhatsApp" ? "Phone (e.g. 9477xxxxxxx)" : "Not required for share sheet"}
-              className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
-            />
+            {delivery === "WhatsApp" && (
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Phone (e.g. 9477xxxxxxx)"
+                inputMode="tel"
+                className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
+              />
+            )}
+            {delivery === "Email" && (
+              <input
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="customer@email.com"
+                inputMode="email"
+                type="email"
+                className="w-full bg-onyx-surface border border-onyx-border rounded-xl px-4 py-3 text-base outline-none focus:border-onyx-red"
+              />
+            )}
           </div>
         )}
       </div>
@@ -497,7 +551,7 @@ function CheckoutSheet({
         <button
           onClick={async () => {
             setSubmitting(true);
-            await onComplete(payment, delivery, customerName, phone);
+            await onComplete(payment, delivery, customerName, phone, email);
           }}
           disabled={submitting}
           className="w-full bg-onyx-red text-white font-semibold rounded-xl py-3.5 disabled:opacity-40"
