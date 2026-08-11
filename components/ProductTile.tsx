@@ -49,7 +49,7 @@ export default function ProductTile({
       )}
 
       <div
-        className="w-full aspect-square max-h-40 flex items-center justify-center"
+        className="w-full aspect-square max-h-40 flex items-center justify-center bg-onyx-surface2 p-2.5"
         style={!showImage ? { backgroundColor: fallbackColor(name) } : undefined}
       >
         {showImage ? (
@@ -57,7 +57,7 @@ export default function ProductTile({
           <img
             src={image}
             alt={name}
-            className="w-full h-full object-cover"
+            className="w-full h-full object-contain"
             loading="lazy"
             onError={() => setImgFailed(true)}
           />

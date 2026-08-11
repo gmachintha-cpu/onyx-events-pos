@@ -1,17 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Oswald, Inter } from "next/font/google";
+// STUB
 import "./globals.css";
 
-const display = Oswald({
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-  variable: "--font-display",
-});
-const body = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-body",
-});
+const display = { variable: "--font-display" };
+const body = { variable: "--font-body" };
 
 export const metadata: Metadata = {
   title: "Onyx Events POS",
